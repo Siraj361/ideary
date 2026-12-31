@@ -112,10 +112,11 @@ export const PostCard: React.FC<PostCardProps> = ({ post, auth, onLike, onLoginR
       </Link>
 
       {/* Stats */}
-      <div className="flex gap-8 mb-4 pt-4 border-t border-gray-800 text-sm text-gray-500">
+      <div className="flex flex-wrap gap-x-6 gap-y-1 mb-4 pt-4 border-t border-gray-800 text-sm text-gray-500">
         <span>{post.likes} likes</span>
         <span>{post.comments} comments</span>
         <span className="flex items-center gap-1"><Eye className="w-4 h-4" />{post.views ?? 0} views</span>
+        {Boolean(post.shares) && <span>{post.shares} {post.shares === 1 ? 'share' : 'shares'}</span>}
       </div>
 
       {/* Actions */}

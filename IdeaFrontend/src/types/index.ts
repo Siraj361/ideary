@@ -40,6 +40,7 @@ export interface Post {
   likes: number;
   comments: number;
   views?: number;
+  shares?: number;
   isLiked?: boolean;
 }
 

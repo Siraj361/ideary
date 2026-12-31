@@ -25,3 +25,7 @@ export const getImageUrl = (imagePath: string | null | undefined): string => {
 
   return `${origin}/${cleanPath}`;
 };
+
+// Share ka link backend se jata hai, taake WhatsApp par photo aur title wala preview aaye.
+// Banda link kholay to seedha post par pohanchta hai
+export const getShareUrl = (postId: string): string => getImageUrl(`share/${postId}`);

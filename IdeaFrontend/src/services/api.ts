@@ -205,9 +205,9 @@ export const apiService = {
     return result.views;
   },
 
-  sharePost: async (postId: string): Promise<boolean> => {
-    await jsonFetch(`/posts/${postId}/share`, { method: 'POST' });
-    return true;
+  sharePost: async (postId: string): Promise<number> => {
+    const result = await jsonFetch<any>(`/posts/${postId}/share`, { method: 'POST' });
+    return result.shares;
   },
 
   // ─── Comments ──────────────────────────────────────────────

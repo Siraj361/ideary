@@ -24,6 +24,7 @@ const postRouter    = require('./Routes/PostRoutes/PostRoutes.js');
 const messageRouter = require('./Routes/MessageRoutes/MessageRoutes.js');
 const categoriesRouter = require('./Routes/CategoryRoutes/CategoryRoutes.js')
 const notificationRouter = require('./Routes/NotificationRoutes/NotificationRoutes.js');
+const shareRouter = require('./Routes/ShareRoutes/ShareRoutes.js');
 
 app.use("/api/auth",     authRouter);
 app.use("/api/users",    userRouter);
@@ -31,6 +32,7 @@ app.use("/api/posts",    postRouter);
 app.use("/api/messages", messageRouter); // ✅
 app.use("/api/categories", categoriesRouter);
 app.use("/api/notifications", notificationRouter);
+app.use("/share", shareRouter); // WhatsApp waghera ke preview wala link
 
 app.get('/api', (req, res) => {
     res.status(200).json({ status: 200, message: "API's are working" });
