@@ -1,0 +1,156 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  @apply transition-colors duration-200;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@layer components {
+  .btn-primary {
+    @apply px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-secondary {
+    @apply px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-100 font-medium border border-gray-700;
+  }
+
+  .card {
+    @apply bg-gray-900 rounded-xl border border-gray-800 shadow-lg;
+  }
+
+  .input-field {
+    @apply w-full px-4 py-2 rounded-lg bg-gray-800 border border-gray-700 text-gray-100 placeholder-gray-500 focus:border-blue-500 focus:outline-none;
+  }
+}
+
+@layer utilities {
+  .animate-splash-logo {
+    animation: splash-logo 1.8s ease forwards;
+  }
+
+  .animate-splash-image {
+    animation: splash-image 1.8s ease forwards;
+  }
+
+  .animate-splash-overlay {
+    animation: splash-overlay 1.8s ease forwards;
+  }
+
+  .animate-splash-rotate {
+    animation: splash-rotate 8s linear infinite;
+  }
+
+  .animate-splash-rotate-2x {
+    animation: splash-rotate-2x 5s linear forwards;
+  }
+
+  .animate-fade-in {
+    animation: fade-in-top 2s ease-out forwards;
+  }
+
+  @keyframes splash-rotate-2x {
+    0% {
+      transform: rotate(0deg);
+    }
+    100% {
+      transform: rotate(720deg);
+    }
+  }
+
+  @keyframes fade-in {
+    0% {
+      opacity: 0;
+      transform: translateY(-40px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes fade-in-top {
+    0% {
+      opacity: 0;
+      transform: translateY(-40px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes splash-logo {
+    0% {
+      transform: scale(0.8);
+      opacity: 0.2;
+    }
+    50% {
+      transform: scale(1.18);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+
+  @keyframes splash-image {
+    0% {
+      opacity: 0;
+      transform: scale(1.06);
+    }
+    60% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(1.02);
+    }
+  }
+
+  @keyframes splash-overlay {
+    0% {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    50% {
+      opacity: 0.7;
+      transform: translateY(4px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes splash-rotate {
+    0% {
+      transform: rotate(0deg);
+    }
+    100% {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes fade-in {
+    0% {
+      opacity: 0;
+      transform: translateY(20px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+[data-placeholder]:empty::before {
+  content: attr(data-placeholder);
+  color: #6b7280;
+}
