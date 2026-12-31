@@ -20,6 +20,11 @@ module.exports = (sequelize, DataTypes) => {
             type: DataTypes.TEXT,
             allowNull: false
         },
+        // Photo ka path, maslan uploads/posts/abc.jpg
+        image: {
+            type: DataTypes.STRING,
+            allowNull: true
+        },
         // ✅ Category foreign key
         categoryId: {
             type: DataTypes.INTEGER,

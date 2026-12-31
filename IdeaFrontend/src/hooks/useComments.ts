@@ -17,6 +17,12 @@ export const useComments = (postId: string | null) => {
       prev.map((c) => (String(c.id) === String(commentId) ? { ...c, ...changes } : c))
     );
 
+  // Comment ke sath us ki replies bhi hatao
+  const remove = (commentId: string) =>
+    setComments((prev) =>
+      prev.filter((c) => String(c.id) !== String(commentId) && String(c.parentId) !== String(commentId))
+    );
+
   // API aur socket dono se aane wala comment sirf ek baar add ho
   const append = (comment: Comment) =>
     setComments((prev) =>
@@ -28,14 +34,15 @@ export const useComments = (postId: string | null) => {
     setHasError(false);
     if (!postId) return;
     let cancelled = false;
+    let arrived: Comment[] = []; // load ke dauran socket se aaye comments
 
     const load = async () => {
+      arrived = [];
       try {
         const loaded = await apiService.getComments(postId);
         if (cancelled) return;
         const ids = new Set(loaded.map((c) => String(c.id)));
-        // Load ke dauran socket se aaye comments mat khona
-        setComments((prev) => [...loaded, ...prev.filter((c) => !ids.has(String(c.id)))]);
+        setComments([...loaded, ...arrived.filter((c) => !ids.has(String(c.id)))]);
         setHasError(false);
       } catch (error) {
         console.error('Error loading comments:', error);
@@ -47,7 +54,9 @@ export const useComments = (postId: string | null) => {
 
     const isThisPost = (data: { postId: string }) => String(data.postId) === String(postId);
     const onNew = (data: PostEvent<{ comment: Comment }>) => {
-      if (isThisPost(data)) append(data.comment);
+      if (!isThisPost(data)) return;
+      arrived.push(data.comment);
+      append(data.comment);
     };
     const onStats = (data: PostEvent<{ commentId: string; likes: number }>) => {
       if (isThisPost(data)) patch(data.commentId, { likes: data.likes });
@@ -55,6 +64,12 @@ export const useComments = (postId: string | null) => {
     // Mera apna like, doosre tab se
     const onLiked = (data: PostEvent<{ commentId: string; isLiked: boolean }>) => {
       if (isThisPost(data)) patch(data.commentId, { isLiked: data.isLiked });
+    };
+    const onUpdated = (data: PostEvent<{ commentId: string; content: string }>) => {
+      if (isThisPost(data)) patch(data.commentId, { content: data.content });
+    };
+    const onDeleted = (data: PostEvent<{ commentId: string }>) => {
+      if (isThisPost(data)) remove(data.commentId);
     };
     const onConnect = () => {
       socket.emit('post:join', postId);
@@ -66,6 +81,8 @@ export const useComments = (postId: string | null) => {
     if (socket.connected) socket.emit('post:join', postId);
     socket.on('connect', onConnect);
     socket.on('comment:new', onNew);
+    socket.on('comment:updated', onUpdated);
+    socket.on('comment:deleted', onDeleted);
     socket.on('comment:stats', onStats);
     socket.on('comment:liked', onLiked);
 
@@ -73,6 +90,8 @@ export const useComments = (postId: string | null) => {
       cancelled = true;
       socket.off('connect', onConnect);
       socket.off('comment:new', onNew);
+      socket.off('comment:updated', onUpdated);
+      socket.off('comment:deleted', onDeleted);
       socket.off('comment:stats', onStats);
       socket.off('comment:liked', onLiked);
       if (socket.connected) socket.emit('post:leave', postId);
@@ -86,6 +105,17 @@ export const useComments = (postId: string | null) => {
     return result.comments_count;
   };
 
+  const editComment = async (commentId: string, content: string) => {
+    patch(commentId, await apiService.updateComment(commentId, content));
+  };
+
+  // Post ke baqi comments ki ginti return karta hai
+  const deleteComment = async (commentId: string): Promise<number> => {
+    const result = await apiService.deleteComment(commentId);
+    remove(commentId);
+    return result.comments_count;
+  };
+
   const toggleLike = async (commentId: string) => {
     try {
       patch(commentId, await apiService.likeComment(commentId));
@@ -94,5 +124,5 @@ export const useComments = (postId: string | null) => {
     }
   };
 
-  return { comments, isLoading, hasError, addComment, toggleLike };
+  return { comments, isLoading, hasError, addComment, editComment, deleteComment, toggleLike };
 };

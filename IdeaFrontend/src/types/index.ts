@@ -31,8 +31,9 @@ export interface Category {
 export interface Post {
   id: string;
   type: 'idea' | 'article';
-  title?: string;
+  title?: string | null;
   content: string;
+  image?: string | null;
   category?: Category | null;
   author: User;
   createdAt: string;
@@ -59,7 +60,7 @@ export interface Notification {
   actorId: string;
   actor?: User;
   postId: string | null;
-  post?: { id: string; title?: string; content: string } | null;
+  post?: { id: string; title?: string | null; content: string; image?: string | null } | null;
   is_read: boolean;
   createdAt: string;
 }

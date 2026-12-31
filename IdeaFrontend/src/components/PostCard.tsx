@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Post, AuthState } from '../types/index';
-import { MessageCircle, Share2, ThumbsUp } from 'lucide-react';
+import { Eye, MessageCircle, ThumbsUp } from 'lucide-react';
 import { UserStatusDot } from './UserStatusDot';
 import { CommentBox } from './CommentBox';
-import { apiService } from '../services/api';
 import { useComments } from '../hooks/useComments';
+import { useViewTracking } from '../hooks/useViewTracking';
 import { formatRelativeTime } from '../utils/time';
 import { Avatar } from './Avatar';
+import { PostMenu } from './PostMenu';
+import { ShareButton } from './ShareButton';
+import { getImageUrl } from '../utils/imageUrl';
 
 interface PostCardProps {
   post: Post;
@@ -18,8 +21,9 @@ interface PostCardProps {
 }
 
 export const PostCard: React.FC<PostCardProps> = ({ post, auth, onLike, onLoginRequired, onCommentAdded }) => {
+  const viewRef = useViewTracking(post.id, auth.user?.id);
   const [showComments, setShowComments] = useState(false);
-  const { comments, isLoading, hasError, addComment, toggleLike } = useComments(showComments ? post.id : null);
+  const { comments, isLoading, hasError, addComment, editComment, deleteComment, toggleLike } = useComments(showComments ? post.id : null);
 
   const handleLike = () => {
     if (!auth.isAuthenticated) {
@@ -41,8 +45,12 @@ export const PostCard: React.FC<PostCardProps> = ({ post, auth, onLike, onLoginR
     onCommentAdded?.(post.id, await addComment(content, parentId));
   };
 
+  const handleDeleteComment = async (commentId: string) => {
+    onCommentAdded?.(post.id, await deleteComment(commentId));
+  };
+
   return (
-    <div className="card p-6 hover:border-gray-700 hover:shadow-xl">
+    <div ref={viewRef} className="card p-6 hover:border-gray-700 hover:shadow-xl">
       {/* Header */}
       <div className="flex items-center gap-4 mb-4">
         <div className="relative">
@@ -61,7 +69,10 @@ export const PostCard: React.FC<PostCardProps> = ({ post, auth, onLike, onLoginR
             >
               {post.author.username}
             </Link>
-            <p className="text-sm text-gray-500">{formatRelativeTime(post.createdAt)}</p>
+            <div className="flex items-center gap-1">
+              <p className="text-sm text-gray-500">{formatRelativeTime(post.createdAt)}</p>
+              <PostMenu post={post} auth={auth} />
+            </div>
           </div>
           <div className="mt-2">
             {post.type === 'article' && (
@@ -85,16 +96,26 @@ export const PostCard: React.FC<PostCardProps> = ({ post, auth, onLike, onLoginR
             {post.title}
           </h3>
         )}
-        <p className="text-gray-300 mb-4 line-clamp-3 group-hover:text-gray-200">
-          {post.content}
-        </p>
+        {post.content && (
+          <p className="text-gray-300 mb-4 line-clamp-3 group-hover:text-gray-200">
+            {post.content}
+          </p>
+        )}
+        {post.image && (
+          <img
+            src={getImageUrl(post.image)}
+            alt={post.title || 'Post photo'}
+            loading="lazy"
+            className="w-full max-h-[500px] object-cover rounded-lg mb-4"
+          />
+        )}
       </Link>
 
       {/* Stats */}
       <div className="flex gap-8 mb-4 pt-4 border-t border-gray-800 text-sm text-gray-500">
         <span>{post.likes} likes</span>
         <span>{post.comments} comments</span>
-        <span>{post.views ?? 0} views</span>
+        <span className="flex items-center gap-1"><Eye className="w-4 h-4" />{post.views ?? 0} views</span>
       </div>
 
       {/* Actions */}
@@ -123,19 +144,11 @@ export const PostCard: React.FC<PostCardProps> = ({ post, auth, onLike, onLoginR
           <MessageCircle className="w-5 h-5" />
           <span>{showComments ? 'Hide' : 'Comment'}</span>
         </button>
-        <button
-          onClick={async () => {
-            if (!auth.isAuthenticated) {
-              onLoginRequired();
-              return;
-            }
-            await apiService.sharePost(post.id);
-          }}
-          className="flex-1 flex items-center justify-center gap-2 py-2 rounded-lg hover:bg-gray-800 group transition-colors text-gray-400 hover:text-green-500"
-        >
-          <Share2 className="w-5 h-5" />
-          <span>Share</span>
-        </button>
+        <ShareButton
+          post={post}
+          isLoggedIn={auth.isAuthenticated}
+          className="flex-1 flex items-center justify-center gap-2 py-2 rounded-lg hover:bg-gray-800 text-gray-400 hover:text-green-500"
+        />
       </div>
 
       {showComments && (
@@ -144,6 +157,9 @@ export const PostCard: React.FC<PostCardProps> = ({ post, auth, onLike, onLoginR
             comments={comments}
             auth={auth}
             onAddComment={handleAddComment}
+            onEditComment={editComment}
+            onDeleteComment={handleDeleteComment}
+            canDeleteAll={String(auth.user?.id) === String(post.author.id)}
             onLikeComment={toggleLike}
             onLoginRequired={onLoginRequired}
             isLoading={isLoading}

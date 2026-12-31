@@ -3,6 +3,14 @@
 module.exports = async (sequelize, DataTypes, notificationTypes) => {
     const queryInterface = sequelize.getQueryInterface();
 
+    const posts = await queryInterface.describeTable('posts');
+    if (!posts.image) {
+        await queryInterface.addColumn('posts', 'image', {
+            type: DataTypes.STRING,
+            allowNull: true
+        });
+    }
+
     const comments = await queryInterface.describeTable('comments');
     if (!comments.parent_id) {
         await queryInterface.addColumn('comments', 'parent_id', {

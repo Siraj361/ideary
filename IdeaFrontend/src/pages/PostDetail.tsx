@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Heart, Share2 } from 'lucide-react';
+import { ArrowLeft, Heart } from 'lucide-react';
 import { Post, AuthState } from '../types/index';
 import { apiService } from '../services/api';
+import { recordView } from '../services/views';
 import { useComments } from '../hooks/useComments';
 import { usePostUpdates } from '../hooks/usePostUpdates';
 import { CommentBox } from '../components/CommentBox';
+import { PostMenu } from '../components/PostMenu';
+import { ShareButton } from '../components/ShareButton';
 import { UserStatusDot } from '../components/UserStatusDot';
 import { formatRelativeTime } from '../utils/time';
 import { getImageUrl } from '../utils/imageUrl';
@@ -27,6 +30,8 @@ export const PostDetail: React.FC<PostDetailProps> = ({ auth, onLoginRequired })
     isLoading: isCommentsLoading,
     hasError: hasCommentsError,
     addComment,
+    editComment,
+    deleteComment,
     toggleLike: toggleCommentLike,
   } = useComments(postId ?? null);
 
@@ -36,12 +41,8 @@ export const PostDetail: React.FC<PostDetailProps> = ({ auth, onLoginRequired })
       setIsLoading(true);
       try {
         const postData = await apiService.getPost(postId);
-        if (postData) {
-          await apiService.incrementView(postId);
-          setPost({ ...postData, views: (postData.views ?? 0) + 1 });
-        } else {
-          setPost(null);
-        }
+        setPost(postData);
+        if (postData) recordView(postId, auth.user?.id);
       } catch (error) {
         console.error('Error fetching post data:', error);
         setPost(null);
@@ -53,7 +54,9 @@ export const PostDetail: React.FC<PostDetailProps> = ({ auth, onLoginRequired })
   }, [postId]);
 
   const { toggleLike } = usePostUpdates((id, changes) =>
-    setPost((prev) => (prev && String(prev.id) === String(id) ? { ...prev, ...changes } : prev))
+    setPost((prev) =>
+      prev && String(prev.id) === String(id) ? changes && { ...prev, ...changes } : prev
+    )
   );
 
   const handleLike = () => {
@@ -141,7 +144,7 @@ export const PostDetail: React.FC<PostDetailProps> = ({ auth, onLoginRequired })
                   {formatRelativeTime(post.createdAt)}
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
                 {post.type && (
                   <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
                     post.type === 'article' ? 'bg-blue-500/10 text-blue-400' : 'bg-purple-500/10 text-purple-400'
@@ -149,6 +152,7 @@ export const PostDetail: React.FC<PostDetailProps> = ({ auth, onLoginRequired })
                     {post.type}
                   </span>
                 )}
+                <PostMenu post={post} auth={auth} onDeleted={() => navigate('/', { replace: true })} />
               </div>
             </div>
           </div>
@@ -161,9 +165,18 @@ export const PostDetail: React.FC<PostDetailProps> = ({ auth, onLoginRequired })
               {post.title}
             </h1>
           )}
-          <div className="text-lg text-gray-300 mb-8 leading-relaxed whitespace-pre-wrap">
-            {post.content}
-          </div>
+          {post.content && (
+            <div className="text-lg text-gray-300 mb-8 leading-relaxed whitespace-pre-wrap break-words">
+              {post.content}
+            </div>
+          )}
+          {post.image && (
+            <img
+              src={getImageUrl(post.image)}
+              alt={post.title || 'Post photo'}
+              className="w-full max-h-[80vh] object-contain rounded-xl mb-8 bg-black"
+            />
+          )}
         </article>
 
         {/* Stats Row */}
@@ -196,15 +209,11 @@ export const PostDetail: React.FC<PostDetailProps> = ({ auth, onLoginRequired })
             {post.isLiked ? 'Liked' : 'Like'}
           </button>
           
-          <button
-            onClick={async () => {
-              if (post) await apiService.sharePost(post.id);
-            }}
+          <ShareButton
+            post={post}
+            isLoggedIn={auth.isAuthenticated}
             className="flex items-center gap-2 px-8 py-3 rounded-xl font-bold bg-gray-800 text-gray-300 hover:bg-gray-700 transition-all"
-          >
-            <Share2 className="w-5 h-5" />
-            Share
-          </button>
+          />
         </div>
 
         {/* Author Bio Card */}
@@ -233,6 +242,9 @@ export const PostDetail: React.FC<PostDetailProps> = ({ auth, onLoginRequired })
           comments={comments}
           auth={auth}
           onAddComment={addComment}
+          onEditComment={editComment}
+          onDeleteComment={deleteComment}
+          canDeleteAll={String(auth.user?.id) === String(post.author?.id)}
           onLikeComment={toggleCommentLike}
           onLoginRequired={onLoginRequired}
           isLoading={isCommentsLoading}

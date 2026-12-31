@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.log
+
+# Secrets: .env.example copy kar ke apni .env banayein
+.env
+.env.*
+!.env.example
+
+# Users ki files (CVs, profile pics, post photos)
+ideaBackend/api/uploads/

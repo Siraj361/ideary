@@ -34,4 +34,16 @@ const removeNotification = async ({ userId, actorId, type, postId = null, commen
     }
 };
 
-module.exports = { addNotification, removeNotification };
+// Post ya comment delete hone par us ki tamam notifications hatao
+const removeNotificationsWhere = async (where) => {
+    try {
+        const rows = await db.Notification.findAll({ where, attributes: ['id', 'userId'] });
+        if (!rows.length) return;
+        await db.Notification.destroy({ where: { id: rows.map((row) => row.id) } });
+        new Set(rows.map((row) => row.userId)).forEach((userId) => emitToUser(userId, 'notifications:changed'));
+    } catch (err) {
+        console.error('removeNotificationsWhere error:', err);
+    }
+};
+
+module.exports = { addNotification, removeNotification, removeNotificationsWhere };

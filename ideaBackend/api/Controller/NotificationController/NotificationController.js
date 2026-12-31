@@ -26,7 +26,7 @@ const getNotifications = async (req, res) => {
             where,
             include: [
                 { model: db.User, as: 'actor', attributes: ['id', 'username', 'avatar', 'is_online'] },
-                { model: db.Post, as: 'post', attributes: ['id', 'title', 'content'] }
+                { model: db.Post, as: 'post', attributes: ['id', 'title', 'content', 'image'] }
             ],
             order: [['id', 'DESC']],
             limit: limit + 1 // ek zyada, taake pata chale aur hain ya nahi

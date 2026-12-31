@@ -6,9 +6,12 @@ const User      = db.User;
 const Category  = db.Category;
 const { Op }    = require('sequelize');
 const { emitToPost, emitToAll, emitToUser } = require('../../Helper/socket.js');
-const { addNotification, removeNotification } = require('../../Helper/notify.js');
+const { addNotification, removeNotification, removeNotificationsWhere } = require('../../Helper/notify.js');
 const { withIsLiked, toggleLike } = require('../../Helper/postLikes.js');
+const { savePostImage, deletePostImage } = require('../../Includes/postImage.js');
 const PostLike    = db.PostLike;
+const PostView    = db.PostView;
+const Follow      = db.Follow;
 const CommentLike = db.CommentLike;
 const MAX_COMMENT_LENGTH = 2000;
 const COMMENT_AUTHOR = {
@@ -21,8 +24,27 @@ const COMMENT_AUTHOR = {
 const emitStats = (post) => emitToAll('post:stats', {
     postId: post.id,
     likes: post.likes,
-    comments: post.comments_count
+    comments: post.comments_count,
+    views: post.views
 });
+
+const toIds = (values, max) =>
+    [...new Set(values.map(Number))].filter((id) => Number.isInteger(id) && id > 0).slice(0, max);
+
+const likePattern = (query) => `%${query.replace(/[\\%_]/g, '\\$&')}%`;
+
+// feed: jis par zyada views wo upar. Waqt ke sath score ahista ahista kam hota hai,
+// warna purani mashhoor posts hamesha upar rahengi aur nayi kabhi nazar nahi aayengi
+const SORTS = {
+    feed: [
+        [db.sequelize.literal(
+            '(posts.views + 1) / SQRT(GREATEST(TIMESTAMPDIFF(HOUR, posts.created_at, NOW()), 0) / 24 + 1)'
+        ), 'DESC'],
+        ['id', 'DESC']
+    ],
+    popular: [['likes', 'DESC'], ['views', 'DESC'], ['id', 'DESC']],
+    latest: [['createdAt', 'DESC'], ['id', 'DESC']]
+};
 
 // ─── Category helpers import karo ───────────────────────────
 const {
@@ -31,13 +53,15 @@ const {
 } = require('../CategoryController/CategoryController.js');
 
 // ════════════════════════════════════════════════════════════
-// GET /api/posts   (optional: ?category=technology&type=article)
+// GET /api/posts   ?sort=feed|popular|latest &category=slug &type=article &exclude=1,2,3
+// exclude: jo posts screen par aa chuki hain. Ranking badalti rehti hai, is liye page number
+// se posts dobara aa jati ya reh jati hain
 // ════════════════════════════════════════════════════════════
 const getPosts = async (req, res) => {
     try {
         const { category, type } = req.query;
         const page   = parseInt(req.query.page)  || 1;
-        const limit  = parseInt(req.query.limit) || 10;
+        const limit  = Math.min(parseInt(req.query.limit) || 10, 50);
         const offset = (page - 1) * limit;
 
         const postWhere = {};
@@ -48,12 +72,15 @@ const getPosts = async (req, res) => {
         // Category filter — slug se categoryId nikalo
         if (category) {
             const cat = await Category.findOne({ where: { slug: category, is_active: true } });
-            if (cat) postWhere.categoryId = cat.id;
+            postWhere.categoryId = cat ? cat.id : 0; // ghalat category = koi post nahi
         }
+
+        const exclude = toIds(String(req.query.exclude || '').split(','), 2000);
+        if (exclude.length) postWhere.id = { [Op.notIn]: exclude };
 
         const { count, rows: posts } = await Post.findAndCountAll({
             where: postWhere,
-            order: [['createdAt', 'DESC']],
+            order: SORTS[req.query.sort] || SORTS.latest,
             limit,
             offset,
             include: [
@@ -73,6 +100,7 @@ const getPosts = async (req, res) => {
         return res.status(200).json({
             posts: await withIsLiked(posts, req.decodedToken?.user_id),
             total:      count,
+            hasMore:    count > offset + posts.length,
             page,
             totalPages: Math.ceil(count / limit)
         });
@@ -103,8 +131,31 @@ const getTrendingTopics = async (req, res) => {
 };
 
 // ════════════════════════════════════════════════════════════
-// GET /api/posts/trending/creators
-// Logged-in user ko exclude karo
+// GET /api/posts/search?q=...   (title aur content mein)
+// ════════════════════════════════════════════════════════════
+const searchPosts = async (req, res) => {
+    try {
+        const q = text(req.query.q);
+        if (!q) return res.status(200).json({ posts: [] });
+
+        const match = { [Op.like]: likePattern(q) };
+        const posts = await Post.findAll({
+            where: { [Op.or]: [{ title: match }, { content: match }] },
+            attributes: ['id', 'type', 'title', 'content', 'image', 'views'],
+            order: [['views', 'DESC'], ['id', 'DESC']],
+            limit: 6,
+            include: [{ model: User, as: 'author', attributes: ['id', 'username', 'avatar'] }]
+        });
+        return res.status(200).json({ posts });
+    } catch (err) {
+        console.error('searchPosts error:', err);
+        return res.status(500).json({ error: 'Internal Server Error' });
+    }
+};
+
+// ════════════════════════════════════════════════════════════
+// GET /api/posts/trending/creators   ?limit=5
+// Khud ko aur jin ko pehle se follow kiya hai unko mat dikhao
 // ════════════════════════════════════════════════════════════
 const getTrendingCreators = async (req, res) => {
     try {
@@ -112,14 +163,18 @@ const getTrendingCreators = async (req, res) => {
 
         const whereClause = {};
         if (loggedInUserId) {
-            whereClause.id = { [Op.ne]: loggedInUserId };
+            const following = await Follow.findAll({
+                where: { followerId: loggedInUserId },
+                attributes: ['followingId']
+            });
+            whereClause.id = { [Op.notIn]: [loggedInUserId, ...following.map((f) => f.followingId)] };
         }
 
         const creators = await User.findAll({
             where: whereClause,
             attributes: ['id', 'username', 'avatar', 'is_online', 'bio', 'followers', 'following'],
-            order: [['followers', 'DESC']],
-            limit: 5
+            order: [['followers', 'DESC'], ['id', 'DESC']],
+            limit: Math.min(parseInt(req.query.limit) || 5, 50)
         });
 
         return res.status(200).json({ creators });
@@ -187,77 +242,131 @@ const getPostById = async (req, res) => {
     }
 };
 
+const text = (value) => (typeof value === 'string' ? value.trim() : '');
+
+// Create aur edit dono ke liye. Ghalti ho to { error } return karta hai
+const readPostFields = (body, hasImage) => {
+    const type = body.type === 'article' ? 'article' : 'idea';
+    const title = type === 'article' ? text(body.title) : '';
+    const content = text(body.content);
+    if (!content && !hasImage) return { error: 'Content is required' };
+    if (type === 'article' && !title) return { error: 'Article ka title zaroori hai' };
+    if (title.length > 255) return { error: 'Title bohat lamba hai' };
+    return { fields: { type, title: title || null, content } };
+};
+
+const findActiveCategory = ({ categoryId, categorySlug }) => {
+    if (categoryId) return Category.findOne({ where: { id: categoryId, is_active: true } });
+    if (categorySlug) return Category.findOne({ where: { slug: categorySlug, is_active: true } });
+    return null;
+};
+
+const findFullPost = (id) => Post.findByPk(id, {
+    include: [
+        { model: User, as: 'author', attributes: ['id', 'username', 'avatar', 'is_online'] },
+        { model: Category, as: 'category', attributes: ['id', 'name', 'slug', 'emoji', 'color'] }
+    ]
+});
+
 // ════════════════════════════════════════════════════════════
-// POST /api/posts
+// POST /api/posts   (JSON, ya photo ke sath multipart: image)
 // ════════════════════════════════════════════════════════════
 const createPost = async (req, res) => {
     try {
-        const authorId = req.decodedToken.user_id;
-        const { type, title, content, categoryId, categorySlug } = req.body;
+        const body = req.body || {};
+        const { error, fields } = readPostFields(body, Boolean(req.file));
+        if (error) return res.status(400).json({ error });
 
-        if (!content) {
-            return res.status(400).json({ error: 'Content is required' });
-        }
+        // Category na mile to General, wo bhi na ho to pehli active category
+        const category = await findActiveCategory(body)
+            || await findActiveCategory({ categorySlug: 'general' })
+            || await Category.findOne({ where: { is_active: true }, order: [['sort_order', 'ASC']] });
 
-        // ─── Category resolve karo ───────────────────────────
-        let resolvedCategoryId = null;
-
-        if (categoryId) {
-            // Direct ID diya tha
-            const cat = await Category.findByPk(categoryId);
-            if (cat && cat.is_active) resolvedCategoryId = cat.id;
-        } else if (categorySlug) {
-            // Slug se dhundho
-            const cat = await Category.findOne({ where: { slug: categorySlug, is_active: true } });
-            if (cat) resolvedCategoryId = cat.id;
-        }
-
-        // Fallback: pehli active category (Technology)
-        if (!resolvedCategoryId) {
-            const defaultCat = await Category.findOne({
-                where: { is_active: true },
-                order: [['sort_order', 'ASC']]
-            });
-            if (defaultCat) resolvedCategoryId = defaultCat.id;
-        }
-
+        const image = req.file ? await savePostImage(req.file) : null;
         const post = await Post.create({
-            type:        type || 'idea',
-            title:       title || null,
-            content,
-            categoryId:  resolvedCategoryId,
-            authorId,
-            likes:          0,
-            comments_count: 0,
-            views:          0,
-            shares:         0
+            ...fields,
+            image,
+            categoryId: category ? category.id : null,
+            authorId: req.decodedToken.user_id
         });
+        await incrementPostCount(post.categoryId);
 
-        // ✅ Category post_count increment
-        if (resolvedCategoryId) {
-            await incrementPostCount(resolvedCategoryId);
-        }
-
-        // Full post with associations return karo
-        const fullPost = await Post.findByPk(post.id, {
-            include: [
-                {
-                    model: User,
-                    as: 'author',
-                    attributes: ['id', 'username', 'avatar', 'is_online']
-                },
-                {
-                    model: Category,
-                    as: 'category',
-                    attributes: ['id', 'name', 'slug', 'emoji', 'color']
-                }
-            ]
-        });
-
-        return res.status(201).json({ message: 'Post create ho gaya', post: fullPost });
+        return res.status(201).json({ message: 'Post create ho gaya', post: await findFullPost(post.id) });
     } catch (err) {
         console.error('createPost error:', err);
-        return res.status(500).json({ error: 'Internal Server Error', details: err.message });
+        return res.status(500).json({ error: 'Internal Server Error' });
+    }
+};
+
+// ════════════════════════════════════════════════════════════
+// PUT /api/posts/:postId   (sirf apni post). removeImage=true photo hata deta hai
+// ════════════════════════════════════════════════════════════
+const updatePost = async (req, res) => {
+    try {
+        const post = await Post.findByPk(Number(req.params.postId) || 0);
+        if (!post) return res.status(404).json({ error: 'Post not found' });
+        if (post.authorId !== req.decodedToken.user_id) {
+            return res.status(403).json({ error: 'Ye aap ki post nahi hai' });
+        }
+
+        const body = req.body || {};
+        const keepsImage = Boolean(post.image) && String(body.removeImage) !== 'true';
+        const { error, fields } = readPostFields(body, Boolean(req.file) || keepsImage);
+        if (error) return res.status(400).json({ error });
+
+        const category = await findActiveCategory(body);
+        const oldImage = post.image;
+        const oldCategoryId = post.categoryId;
+        let image = keepsImage ? oldImage : null;
+        if (req.file) image = await savePostImage(req.file);
+
+        await post.update({ ...fields, image, categoryId: category ? category.id : oldCategoryId });
+        if (oldImage !== image) await deletePostImage(oldImage);
+        if (post.categoryId !== oldCategoryId) {
+            await decrementPostCount(oldCategoryId);
+            await incrementPostCount(post.categoryId);
+        }
+
+        const fullPost = await findFullPost(post.id);
+        emitToAll('post:updated', {
+            postId: post.id,
+            changes: {
+                type: fullPost.type,
+                title: fullPost.title,
+                content: fullPost.content,
+                image: fullPost.image,
+                category: fullPost.category
+            }
+        });
+        return res.status(200).json({ post: fullPost });
+    } catch (err) {
+        console.error('updatePost error:', err);
+        return res.status(500).json({ error: 'Internal Server Error' });
+    }
+};
+
+// ════════════════════════════════════════════════════════════
+// DELETE /api/posts/:postId   (sirf apni post)
+// Comments aur likes database khud hata deta hai (ON DELETE CASCADE)
+// ════════════════════════════════════════════════════════════
+const deletePost = async (req, res) => {
+    try {
+        const post = await Post.findByPk(Number(req.params.postId) || 0);
+        if (!post) return res.status(404).json({ error: 'Post not found' });
+        if (post.authorId !== req.decodedToken.user_id) {
+            return res.status(403).json({ error: 'Ye aap ki post nahi hai' });
+        }
+
+        await removeNotificationsWhere({ postId: post.id });
+        await post.destroy();
+        await deletePostImage(post.image);
+        await decrementPostCount(post.categoryId);
+
+        emitToAll('post:deleted', { postId: post.id });
+        return res.status(200).json({ message: 'Post delete ho gaya' });
+    } catch (err) {
+        console.error('deletePost error:', err);
+        return res.status(500).json({ error: 'Internal Server Error' });
     }
 };
 
@@ -285,18 +394,42 @@ const likePost = async (req, res) => {
     }
 };
 
-// POST /api/posts/:postId/view
-const incrementView = async (req, res) => {
+// POST /api/posts/views   { postIds: [1, 2], guestId? }
+// Post screen par parhi gayi ya kholi gayi. Ek shakhs ka ek hi view, apni post ka nahi
+const recordViews = async (req, res) => {
     try {
-        const { postId } = req.params;
-        const post = await Post.findByPk(postId);
-        if (!post) return res.status(404).json({ error: 'Post not found' });
+        const userId = req.decodedToken?.user_id;
+        const { postIds, guestId } = req.body || {};
+        const ids = Array.isArray(postIds) ? toIds(postIds, 50) : [];
+        const isGuest = typeof guestId === 'string' && /^[\w-]{16,60}$/.test(guestId);
+        if (!ids.length || (!userId && !isGuest)) return res.status(400).json({ error: 'Invalid view' });
 
-        await post.increment('views', { by: 1 });
-        await post.reload();
-        return res.status(200).json({ views: post.views });
+        const viewer = userId ? `u:${userId}` : `g:${guestId}`;
+        const where = { id: ids };
+        if (userId) where.authorId = { [Op.ne]: userId };
+        const posts = await Post.findAll({ where, attributes: ['id'] });
+        const seen = await PostView.findAll({ where: { viewer, postId: ids }, attributes: ['postId'] });
+        const seenIds = new Set(seen.map((view) => view.postId));
+
+        const counted = [];
+        for (const { id } of posts.filter((post) => !seenIds.has(post.id))) {
+            try {
+                await PostView.create({ postId: id, viewer });
+                counted.push(id);
+            } catch (err) {
+                // Do tabs se ek sath aaya: pehla gin liya gaya hai
+                if (err.name !== 'SequelizeUniqueConstraintError') throw err;
+            }
+        }
+        if (counted.length) {
+            await Post.increment('views', { by: 1, where: { id: counted }, silent: true });
+            (await Post.findAll({ where: { id: counted } })).forEach(emitStats);
+        }
+
+        const current = await Post.findAll({ where: { id: ids }, attributes: ['id', 'views'] });
+        return res.status(200).json({ views: current.map((post) => ({ postId: post.id, views: post.views })) });
     } catch (err) {
-        console.error('incrementView error:', err);
+        console.error('recordViews error:', err);
         return res.status(500).json({ error: 'Internal Server Error' });
     }
 };
@@ -315,6 +448,16 @@ const sharePost = async (req, res) => {
         console.error('sharePost error:', err);
         return res.status(500).json({ error: 'Internal Server Error' });
     }
+};
+
+// Content theek ho to { content }, warna { error }
+const readCommentContent = (body) => {
+    const content = text(body?.content);
+    if (!content) return { error: 'Content required' };
+    if (content.length > MAX_COMMENT_LENGTH) {
+        return { error: `Comment ${MAX_COMMENT_LENGTH} characters se lamba hai` };
+    }
+    return { content };
 };
 
 // GET /api/posts/:postId/comments
@@ -341,13 +484,10 @@ const addComment = async (req, res) => {
     try {
         const { postId } = req.params;
         const { parentId } = req.body || {};
-        const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+        const { error, content } = readCommentContent(req.body);
         const authorId = req.decodedToken.user_id;
 
-        if (!content) return res.status(400).json({ error: 'Content required' });
-        if (content.length > MAX_COMMENT_LENGTH) {
-            return res.status(400).json({ error: `Comment ${MAX_COMMENT_LENGTH} characters se lamba hai` });
-        }
+        if (error) return res.status(400).json({ error });
 
         const post = await Post.findByPk(postId);
         if (!post) return res.status(404).json({ error: 'Post not found' });
@@ -412,7 +552,63 @@ const likeComment = async (req, res) => {
     }
 };
 
+// PUT /api/posts/comments/:commentId   (sirf apna comment)
+const updateComment = async (req, res) => {
+    try {
+        const { error, content } = readCommentContent(req.body);
+        if (error) return res.status(400).json({ error });
+
+        const comment = await Comment.findByPk(Number(req.params.commentId) || 0);
+        if (!comment) return res.status(404).json({ error: 'Comment not found' });
+        if (comment.authorId !== req.decodedToken.user_id) {
+            return res.status(403).json({ error: 'Ye aap ka comment nahi hai' });
+        }
+
+        await comment.update({ content });
+        emitToPost(comment.postId, 'comment:updated', {
+            postId: comment.postId,
+            commentId: comment.id,
+            content
+        });
+        return res.status(200).json({ content });
+    } catch (err) {
+        console.error('updateComment error:', err);
+        return res.status(500).json({ error: 'Internal Server Error' });
+    }
+};
+
+// DELETE /api/posts/comments/:commentId   (apna comment, ya apni post par kisi ka bhi)
+// Comment ke sath us ki replies bhi jati hain (ON DELETE CASCADE)
+const deleteComment = async (req, res) => {
+    try {
+        const comment = await Comment.findByPk(Number(req.params.commentId) || 0);
+        if (!comment) return res.status(404).json({ error: 'Comment not found' });
+        const post = await Post.findByPk(comment.postId);
+
+        const userId = req.decodedToken.user_id;
+        if (comment.authorId !== userId && post.authorId !== userId) {
+            return res.status(403).json({ error: 'Ye aap ka comment nahi hai' });
+        }
+
+        const replies = await Comment.findAll({ where: { parentId: comment.id }, attributes: ['id'] });
+        await removeNotificationsWhere({ commentId: [comment.id, ...replies.map((reply) => reply.id)] });
+        await comment.destroy();
+        await post.update({ comments_count: await Comment.count({ where: { postId: post.id } }) });
+
+        emitToPost(post.id, 'comment:deleted', { postId: post.id, commentId: comment.id });
+        emitStats(post);
+        return res.status(200).json({ comments_count: post.comments_count });
+    } catch (err) {
+        console.error('deleteComment error:', err);
+        return res.status(500).json({ error: 'Internal Server Error' });
+    }
+};
+
 module.exports = {
+    updatePost,
+    deletePost,
+    updateComment,
+    deleteComment,
     likeComment,
     getPosts,
     getTrendingTopics,
@@ -421,7 +617,8 @@ module.exports = {
     getPostById,
     createPost,
     likePost,
-    incrementView,
+    recordViews,
+    searchPosts,
     sharePost,
     getPostComments,
     addComment,

@@ -1,10 +1,8 @@
-import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Clock } from 'lucide-react';
-import { PostCard } from '../components/PostCard';
-import { Post, AuthState } from '../types/index';
-import { apiService } from '../services/api';
-import { patchPosts, usePostUpdates } from '../hooks/usePostUpdates';
+import { PostFeed } from '../components/PostFeed';
+import { AuthState } from '../types/index';
+import { usePostFeed } from '../hooks/usePostFeed';
 
 interface LatestProps {
   auth: AuthState;
@@ -13,39 +11,7 @@ interface LatestProps {
 
 export const Latest: React.FC<LatestProps> = ({ auth, onLoginRequired }) => {
   const navigate = useNavigate();
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    const fetchPosts = async () => {
-      setIsLoading(true);
-      try {
-        const { posts: data } = await apiService.getPosts();
-        if (Array.isArray(data)) {
-          // Sort by creation date (latest first)
-          const sortedPosts = data.sort((a, b) => 
-            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
-          setPosts(sortedPosts);
-        } else {
-          setPosts([]);
-        }
-      } catch (error) {
-        console.error('Error fetching latest posts:', error);
-        setPosts([]);
-      }
-      setIsLoading(false);
-    };
-    fetchPosts();
-  }, []);
-
-  const { toggleLike, setCommentCount } = usePostUpdates((postId, changes) =>
-    setPosts((prev) => patchPosts(prev, postId, changes))
-  );
-
-  const handleLoginRequired = () => {
-    onLoginRequired();
-  };
+  const feed = usePostFeed('latest');
 
   return (
     <div className="max-w-2xl mx-auto">
@@ -71,32 +37,7 @@ export const Latest: React.FC<LatestProps> = ({ auth, onLoginRequired }) => {
       </div>
 
       {/* Posts */}
-      {isLoading ? (
-        <div className="space-y-6">
-          {[...Array(3)].map((_, i) => (
-            <div key={i} className="card p-6 animate-pulse">
-              <div className="h-20 bg-gray-800 rounded" />
-            </div>
-          ))}
-        </div>
-      ) : posts.length === 0 ? (
-        <div className="card p-12 text-center">
-          <p className="text-gray-400 text-lg">No posts yet. Be the first to share!</p>
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {posts.map((post) => (
-            <PostCard
-              key={post.id}
-              post={post}
-              auth={auth}
-              onLike={toggleLike}
-              onCommentAdded={setCommentCount}
-              onLoginRequired={handleLoginRequired}
-            />
-          ))}
-        </div>
-      )}
+      <PostFeed feed={feed} auth={auth} emptyText="No posts yet. Be the first to share!" onLoginRequired={onLoginRequired} />
     </div>
   );
 };

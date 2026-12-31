@@ -34,6 +34,7 @@ db.Message  = require('./MessageModel/Message.js')(sequelize, DataTypes);
 db.Category = require('./CategoryModel/CategoryModel.js')(sequelize, DataTypes); // ✅ typo fix: b. → db.
 
 db.PostLike     = require('./PostLikeModel/PostLikeModel.js')(sequelize, DataTypes);
+db.PostView     = require('./PostViewModel/PostViewModel.js')(sequelize, DataTypes);
 db.CommentLike  = require('./CommentLikeModel/CommentLikeModel.js')(sequelize, DataTypes);
 db.Notification = require('./NotificationModel/NotificationModel.js')(sequelize, DataTypes);
 
@@ -77,6 +78,9 @@ db.Post.belongsTo(db.Category, { foreignKey: 'categoryId', as: 'category' });
 // Post ↔ Like
 db.PostLike.belongsTo(db.Post, { foreignKey: 'postId', onDelete: 'CASCADE' });
 db.PostLike.belongsTo(db.User, { foreignKey: 'userId', onDelete: 'CASCADE' });
+
+// Post ↔ View
+db.PostView.belongsTo(db.Post, { foreignKey: 'postId', onDelete: 'CASCADE' });
 
 // Comment ↔ Reply, Comment ↔ Like
 db.Comment.belongsTo(db.Comment, { foreignKey: 'parentId', as: 'parent', onDelete: 'CASCADE' });

@@ -1,10 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Lightbulb, FileText, Send, Loader } from 'lucide-react';
 import { AuthState } from '../types/index';
 import { apiService } from '../services/api';
+import { CategorySelect } from '../components/CategorySelect';
+import { ImagePicker } from '../components/ImagePicker';
 import { getImageUrl } from '../utils/imageUrl';
-import { CategoryBadge } from './CategoryBadge';
 
 interface CreatePostProps {
   auth: AuthState;
@@ -12,25 +13,19 @@ interface CreatePostProps {
 
 export const CreatePost: React.FC<CreatePostProps> = ({ auth }) => {
   const navigate = useNavigate();
-  const [postType, setPostType] = useState<'idea' | 'article'>('idea');
+  const [searchParams] = useSearchParams();
+  const [postType, setPostType] = useState<'idea' | 'article'>(
+    searchParams.get('type') === 'article' ? 'article' : 'idea'
+  );
   const [title, setTitle] = useState('');
   const [, setContent] = useState('');
+  const [image, setImage] = useState<File | null>(null);
+  const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [categories, setCategories] = useState<any[]>([]);
+  const isSubmitting = useRef(false); // tez double click par do dafa na jaye
   const [selectedCategorySlug, setSelectedCategorySlug] = useState<string>('');
-  const [categoriesLoading, setCategoriesLoading] = useState(true);
   const editorRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setCategoriesLoading(true);
-    apiService.getCategories()
-      .then((cats) => {
-        setCategories(cats);
-        if (cats.length > 0) setSelectedCategorySlug(cats[0].slug);
-      })
-      .catch((err) => console.error('Categories fetch failed', err))
-      .finally(() => setCategoriesLoading(false));
-  }, []);
+  const titleRef = useRef<HTMLInputElement>(null);
 
   if (!auth.isAuthenticated || !auth.user) {
     return (
@@ -48,22 +43,35 @@ export const CreatePost: React.FC<CreatePostProps> = ({ auth }) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const plainText = getPlainText().trim();
-    if (!plainText) return;
-    if (postType === 'article' && !title.trim()) return;
-    if (!selectedCategorySlug) return;
+    if (isSubmitting.current) return;
+    // Kuch reh gaya ho to batao aur cursor wahin le jao
+    if (postType === 'article' && !title.trim()) {
+      setError('Please add a title for your article');
+      titleRef.current?.focus();
+      return;
+    }
+    if (!plainText && !image) {
+      setError('Write something or add a photo');
+      editorRef.current?.focus();
+      return;
+    }
 
+    isSubmitting.current = true;
     setIsLoading(true);
+    setError('');
     try {
       await apiService.createPost({
         type: postType,
         title: postType === 'article' ? title : undefined,
         content: plainText,
         categorySlug: selectedCategorySlug,
-        author: auth.user as NonNullable<typeof auth.user>,
+        image,
       });
       navigate(`/profile/${auth.user!.id}`);
     } catch (err) {
       console.error('Failed to create post', err);
+      setError('Could not post. Please try again.');
+      isSubmitting.current = false;
     } finally {
       setIsLoading(false);
     }
@@ -114,38 +122,9 @@ export const CreatePost: React.FC<CreatePostProps> = ({ auth }) => {
         </div>
 
         {/* Category Selector */}
-        <div className="card p-6 bg-gray-900 border border-gray-800 rounded-2xl">
-          <p className="text-sm font-medium text-gray-400 mb-4">Category</p>
-          {categoriesLoading ? (
-            <div className="flex items-center gap-2 text-gray-500 text-sm">
-              <Loader className="w-4 h-4 animate-spin" />
-              Loading categories...
-            </div>
-          ) : categories.length === 0 ? (
-            <p className="text-gray-500 text-sm">No categories found</p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {categories.map((cat) => (
-                <button
-                  key={cat.slug}
-                  type="button"
-                  onClick={() => setSelectedCategorySlug(cat.slug)}
-                  className={`transition-all rounded-full ${
-                    selectedCategorySlug === cat.slug
-                      ? 'ring-2 ring-offset-2 ring-offset-gray-900 scale-105'
-                      : 'opacity-50 hover:opacity-80'
-                  }`}
-                  style={
-                    selectedCategorySlug === cat.slug
-                      ? { '--tw-ring-color': cat.color } as React.CSSProperties
-                      : {}
-                  }
-                >
-                  <CategoryBadge category={cat} size="md" />
-                </button>
-              ))}
-            </div>
-          )}
+        <div className="card p-4 bg-gray-900 border border-gray-800 rounded-2xl flex items-center justify-between gap-4">
+          <p className="text-sm font-medium text-gray-400">Category</p>
+          <CategorySelect value={selectedCategorySlug} onChange={setSelectedCategorySlug} />
         </div>
 
         {/* Title Field (only for article) */}
@@ -153,12 +132,12 @@ export const CreatePost: React.FC<CreatePostProps> = ({ auth }) => {
           <div className="space-y-2">
             <label className="block text-sm font-medium text-gray-300">Article Title</label>
             <input
+              ref={titleRef}
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Give your article a catchy title..."
               className="w-full bg-gray-900 border border-gray-800 rounded-xl p-4 text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all text-lg outline-none"
-              required={postType === 'article'}
             />
           </div>
         )}
@@ -182,6 +161,8 @@ export const CreatePost: React.FC<CreatePostProps> = ({ auth }) => {
           </div>
         </div>
 
+        <ImagePicker file={image} onChange={setImage} />
+
         {/* Author Info */}
         <div className="card p-4 flex items-center gap-4 bg-gray-900/50 border border-gray-800 rounded-xl">
           {auth.user.avatar ? (
@@ -201,6 +182,8 @@ export const CreatePost: React.FC<CreatePostProps> = ({ auth }) => {
           </div>
         </div>
 
+        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+
         {/* Actions */}
         <div className="flex gap-4 pt-4">
           <button
@@ -212,12 +195,7 @@ export const CreatePost: React.FC<CreatePostProps> = ({ auth }) => {
           </button>
           <button
             type="submit"
-            disabled={
-              isLoading ||
-              !getPlainText().trim() ||
-              (postType === 'article' && !title.trim()) ||
-              !selectedCategorySlug
-            }
+            disabled={isLoading}
             className="flex-1 flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
           >
             {isLoading ? (

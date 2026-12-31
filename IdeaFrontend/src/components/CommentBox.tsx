@@ -4,14 +4,19 @@ import { CornerDownRight, Send, ThumbsUp } from 'lucide-react';
 import { Comment, AuthState } from '../types/index';
 import { UserStatusDot } from './UserStatusDot';
 import { formatRelativeTime } from '../utils/time';
+import { ActionMenu } from './ActionMenu';
 import { Avatar } from './Avatar';
+import { ConfirmDelete } from './ConfirmDelete';
 
 interface CommentBoxProps {
   comments: Comment[];
   auth: AuthState;
   onAddComment: (content: string, parentId?: string) => Promise<unknown>;
+  onEditComment: (commentId: string, content: string) => Promise<unknown>;
+  onDeleteComment: (commentId: string) => Promise<unknown>;
   onLikeComment: (commentId: string) => void;
   onLoginRequired: () => void;
+  canDeleteAll?: boolean; // post ka malik kisi ka bhi comment hata sakta hai
   isLoading?: boolean;
   hasError?: boolean;
   highlightId?: string | null; // notification se aane par ye comment dikhao
@@ -33,11 +38,13 @@ const CommentForm: React.FC<CommentFormProps> = ({
 }) => {
   const [text, setText] = useState(initialText);
   const [isSending, setIsSending] = useState(false);
+  const isSubmitting = useRef(false); // tez double click par do dafa na jaye
   const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!text.trim() || isSending) return;
+    if (!text.trim() || isSubmitting.current) return;
+    isSubmitting.current = true;
     setIsSending(true);
     setError('');
     try {
@@ -48,6 +55,7 @@ const CommentForm: React.FC<CommentFormProps> = ({
       setError('Could not post. Please try again.'); // text wahin rehta hai
     } finally {
       setIsSending(false);
+      isSubmitting.current = false;
     }
   };
 
@@ -91,19 +99,59 @@ interface CommentItemProps {
   comment: Comment;
   isReply?: boolean;
   isHighlighted: boolean;
+  auth: AuthState;
+  canDelete?: boolean;
+  replyCount?: number;
+  onEdit: CommentBoxProps['onEditComment'];
+  onDelete: CommentBoxProps['onDeleteComment'];
   onLike: () => void;
   onReply: () => void;
 }
 
-const CommentItem: React.FC<CommentItemProps> = ({ comment, isReply, isHighlighted, onLike, onReply }) => {
+const CommentItem: React.FC<CommentItemProps> = ({
+  comment, isReply, isHighlighted, auth, canDelete, replyCount = 0, onEdit, onDelete, onLike, onReply,
+}) => {
   const ref = useRef<HTMLDivElement>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const isMine = Boolean(auth.user) && String(auth.user?.id) === String(comment.author.id);
 
   useEffect(() => {
     if (isHighlighted) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [isHighlighted]);
 
+  if (isEditing) {
+    return (
+      <div>
+        <CommentForm
+          auth={auth}
+          small={isReply}
+          autoFocus
+          placeholder="Edit your comment..."
+          initialText={comment.content}
+          onSubmit={async (content) => {
+            await onEdit(comment.id, content);
+            setIsEditing(false);
+          }}
+          onCancel={() => setIsEditing(false)}
+        />
+        <button onClick={() => setIsEditing(false)} className="mt-1 ml-14 text-xs text-gray-500 hover:text-white">
+          Cancel
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div ref={ref} className="flex gap-2 sm:gap-3">
+      {isDeleting && (
+        <ConfirmDelete
+          title="Delete comment?"
+          message={replyCount > 0 ? 'Its replies will be removed too. This cannot be undone.' : 'This cannot be undone.'}
+          onConfirm={() => onDelete(comment.id)}
+          onClose={() => setIsDeleting(false)}
+        />
+      )}
       <div className="relative self-start">
         <Avatar
           username={comment.author.username}
@@ -117,11 +165,20 @@ const CommentItem: React.FC<CommentItemProps> = ({ comment, isReply, isHighlight
         />
       </div>
       <div className="min-w-0">
-        <div className={`w-fit max-w-full rounded-2xl bg-gray-800 px-4 py-2 ${isHighlighted ? 'ring-2 ring-blue-500' : ''}`}>
+        <div className="flex items-center gap-1">
+        <div className={`min-w-0 rounded-2xl bg-gray-800 px-4 py-2 ${isHighlighted ? 'ring-2 ring-blue-500' : ''}`}>
           <Link to={`/profile/${comment.author.id}`} className="text-sm font-semibold text-white hover:text-blue-400">
             {comment.author.username}
           </Link>
           <p className="text-sm text-gray-200 whitespace-pre-line break-words">{comment.content}</p>
+        </div>
+        {(isMine || canDelete) && (
+          <ActionMenu
+            label="Comment options"
+            onEdit={isMine ? () => setIsEditing(true) : undefined}
+            onDelete={() => setIsDeleting(true)}
+          />
+        )}
         </div>
         <div className="mt-1 ml-3 flex items-center gap-4 text-xs text-gray-500">
           <span>{formatRelativeTime(comment.createdAt)}</span>
@@ -152,12 +209,16 @@ interface CommentThreadProps {
   auth: AuthState;
   highlightId?: string | null;
   onAddComment: CommentBoxProps['onAddComment'];
+  onEditComment: CommentBoxProps['onEditComment'];
+  onDeleteComment: CommentBoxProps['onDeleteComment'];
+  canDeleteAll?: boolean;
   onLikeComment: (commentId: string) => void;
   onLoginRequired: () => void;
 }
 
 const CommentThread: React.FC<CommentThreadProps> = ({
-  comment, replies, auth, highlightId, onAddComment, onLikeComment, onLoginRequired,
+  comment, replies, auth, highlightId, onAddComment, onEditComment, onDeleteComment, canDeleteAll,
+  onLikeComment, onLoginRequired,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
@@ -167,6 +228,8 @@ const CommentThread: React.FC<CommentThreadProps> = ({
   useEffect(() => {
     if (hasHighlightedReply) setIsOpen(true);
   }, [hasHighlightedReply]);
+
+  const itemProps = { auth, canDelete: canDeleteAll, onEdit: onEditComment, onDelete: onDeleteComment };
 
   const requireLogin = (action: () => void) => () =>
     auth.isAuthenticated ? action() : onLoginRequired();
@@ -181,6 +244,8 @@ const CommentThread: React.FC<CommentThreadProps> = ({
     <div>
       <CommentItem
         comment={comment}
+        {...itemProps}
+        replyCount={replies.length}
         isHighlighted={isHighlighted(comment)}
         onLike={requireLogin(() => onLikeComment(comment.id))}
         onReply={startReply(comment)}
@@ -202,6 +267,7 @@ const CommentThread: React.FC<CommentThreadProps> = ({
           <CommentItem
             key={reply.id}
             comment={reply}
+            {...itemProps}
             isReply
             isHighlighted={isHighlighted(reply)}
             onLike={requireLogin(() => onLikeComment(reply.id))}
@@ -239,6 +305,9 @@ export const CommentBox: React.FC<CommentBoxProps> = ({
   comments,
   auth,
   onAddComment,
+  onEditComment,
+  onDeleteComment,
+  canDeleteAll,
   onLikeComment,
   onLoginRequired,
   isLoading = false,
@@ -280,6 +349,9 @@ export const CommentBox: React.FC<CommentBoxProps> = ({
               auth={auth}
               highlightId={highlightId}
               onAddComment={onAddComment}
+              onEditComment={onEditComment}
+              onDeleteComment={onDeleteComment}
+              canDeleteAll={canDeleteAll}
               onLikeComment={onLikeComment}
               onLoginRequired={onLoginRequired}
             />

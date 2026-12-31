@@ -129,7 +129,7 @@ export const Notifications: React.FC<NotificationsProps> = ({ auth, onLoginRequi
                   <span className="font-semibold text-white">{name}</span> {text}
                 </p>
                 {n.post && (
-                  <p className="text-sm text-gray-500 truncate">{n.post.title || n.post.content}</p>
+                  <p className="text-sm text-gray-500 truncate">{n.post.title || n.post.content || (n.post.image ? 'Photo' : '')}</p>
                 )}
                 <p className="text-xs text-gray-500 mt-1">{formatRelativeTime(n.createdAt)}</p>
               </div>

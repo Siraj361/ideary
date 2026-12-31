@@ -38,7 +38,8 @@ export const getToken = (): string | null => {
 
 const jsonFetch = async <T>(path: string, options: RequestInit = {}): Promise<T> => {
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    // FormData (photo) ka Content-Type browser khud lagata hai
+    ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers as Record<string, string>),
   };
   const token = getToken();
@@ -92,6 +93,28 @@ const normalizePost = (post: any): Post => {
   };
 };
 
+export type FeedSort = 'feed' | 'popular' | 'latest';
+
+export interface PostInput {
+  type: 'idea' | 'article';
+  title?: string;
+  content: string;
+  categorySlug: string;
+  image?: File | null;
+  removeImage?: boolean; // sirf edit mein
+}
+
+const toPostForm = (post: PostInput): FormData => {
+  const form = new FormData();
+  form.append('type', post.type);
+  form.append('title', post.title ?? '');
+  form.append('content', post.content);
+  form.append('categorySlug', post.categorySlug);
+  if (post.removeImage) form.append('removeImage', 'true');
+  if (post.image) form.append('image', post.image);
+  return form;
+};
+
 const normalizeComment = (comment: any): Comment => ({
   ...comment,
   isLiked: Boolean(comment.is_liked),
@@ -130,25 +153,22 @@ export const apiService = {
   },
 
   // ─── Posts ─────────────────────────────────────────────────
-  // ✅ category slug filter support
-  getPosts: async (categorySlug?: string, type?: 'idea' | 'article', page = 1): Promise<{ posts: Post[]; total: number; totalPages: number }> => {
-    const params = new URLSearchParams();
-    if (categorySlug) params.set('category', categorySlug);
-    if (type)         params.set('type', type);
-    params.set('page', String(page));
+  // exclude: jo posts pehle se list mein hain
+  getPosts: async ({ sort, category, exclude = [] }: {
+    sort: FeedSort;
+    category?: string | null;
+    exclude?: string[];
+  }): Promise<{ posts: Post[]; hasMore: boolean }> => {
+    const params = new URLSearchParams({ sort });
+    if (category) params.set('category', category);
+    if (exclude.length) params.set('exclude', exclude.join(','));
+    const result = await jsonFetch<any>(`/posts?${params}`);
+    return { posts: result.posts.map(normalizePost), hasMore: result.hasMore };
+  },
 
-    const query  = params.toString() ? `?${params.toString()}` : '';
-    const result = await jsonFetch<any>(`/posts${query}`);
-
-    let posts: any[] = [];
-    if (Array.isArray(result))                        posts = result;
-    else if (result && Array.isArray(result.posts))   posts = result.posts;
-
-    return {
-      posts:      posts.map(normalizePost),
-      total:      result?.total      ?? posts.length,
-      totalPages: result?.totalPages ?? 1,
-    };
+  searchPosts: async (query: string): Promise<Post[]> => {
+    const result = await jsonFetch<any>(`/posts/search?q=${encodeURIComponent(query)}`);
+    return result.posts.map(normalizePost);
   },
 
   getPost: async (id: string): Promise<Post | null> => {
@@ -158,24 +178,18 @@ export const apiService = {
   },
 
   // ✅ categorySlug pass karo
-  createPost: async (post: {
-    type: 'idea' | 'article';
-    title?: string;
-    content: string;
-    categorySlug: string;
-    author: User;
-  }): Promise<Post> => {
-    const result = await jsonFetch<any>('/posts', {
-      method: 'POST',
-      body: JSON.stringify({
-        type:         post.type,
-        title:        post.title,
-        content:      post.content,
-        categorySlug: post.categorySlug,
-        authorId:     post.author.id,
-      }),
-    });
-    return normalizePost(result.post ?? result);
+  createPost: async (post: PostInput): Promise<Post> => {
+    const result = await jsonFetch<any>('/posts', { method: 'POST', body: toPostForm(post) });
+    return normalizePost(result.post);
+  },
+
+  updatePost: async (postId: string, post: PostInput): Promise<Post> => {
+    const result = await jsonFetch<any>(`/posts/${postId}`, { method: 'PUT', body: toPostForm(post) });
+    return normalizePost(result.post);
+  },
+
+  deletePost: async (postId: string): Promise<void> => {
+    await jsonFetch(`/posts/${postId}`, { method: 'DELETE' });
   },
 
   // Like toggle hota hai, server batata hai ab kya haal hai
@@ -183,9 +197,12 @@ export const apiService = {
     return jsonFetch(`/posts/${postId}/like`, { method: 'POST' });
   },
 
-  incrementView: async (postId: string): Promise<boolean> => {
-    await jsonFetch(`/posts/${postId}/view`, { method: 'POST' });
-    return true;
+  recordViews: async (postIds: string[], guestId: string): Promise<{ postId: string; views: number }[]> => {
+    const result = await jsonFetch<any>('/posts/views', {
+      method: 'POST',
+      body: JSON.stringify({ postIds, guestId }),
+    });
+    return result.views;
   },
 
   sharePost: async (postId: string): Promise<boolean> => {
@@ -211,6 +228,14 @@ export const apiService = {
     return jsonFetch(`/posts/comments/${commentId}/like`, { method: 'POST' });
   },
 
+  updateComment: async (commentId: string, content: string): Promise<{ content: string }> => {
+    return jsonFetch(`/posts/comments/${commentId}`, { method: 'PUT', body: JSON.stringify({ content }) });
+  },
+
+  deleteComment: async (commentId: string): Promise<{ comments_count: number }> => {
+    return jsonFetch(`/posts/comments/${commentId}`, { method: 'DELETE' });
+  },
+
   // ─── Categories ────────────────────────────────────────────
   getCategories: async (): Promise<Category[]> => {
     const result = await jsonFetch<{ categories: Category[] }>('/categories');
@@ -226,11 +251,6 @@ export const apiService = {
   getTrendingCategories: async (): Promise<Category[]> => {
     const result = await jsonFetch<{ categories: Category[] }>('/categories/trending');
     return result?.categories ?? [];
-  },
-
-  getCategoryPosts: async (slug: string, page = 1) => {
-    const result = await jsonFetch<any>(`/categories/${slug}?page=${page}`);
-    return { ...result, posts: (result?.posts ?? []).map(normalizePost) };
   },
 
   // ─── Users ─────────────────────────────────────────────────
@@ -282,19 +302,10 @@ export const apiService = {
     return [];
   },
 
-  getTrendingCreators: async (): Promise<User[]> => {
-    const result = await jsonFetch<any>('/posts/trending/creators');
-    if (Array.isArray(result))                          return result;
-    if (result && Array.isArray(result.creators))       return result.creators;
-    return [];
-  },
-
-  // ─── Trending Topics ───────────────────────────────────────
-  getTrendingTopics: async (): Promise<string[]> => {
-    const result = await jsonFetch<any>('/posts/trending/topics');
-    if (Array.isArray(result))                          return result;
-    if (result && Array.isArray(result.topics))         return result.topics;
-    return [];
+  // Jin ko abhi follow nahi kiya
+  getSuggestedUsers: async (limit: number): Promise<User[]> => {
+    const result = await jsonFetch<any>(`/posts/trending/creators?limit=${limit}`);
+    return result.creators.map(normalizeAuthor);
   },
 
   // ─── Notifications ─────────────────────────────────────────

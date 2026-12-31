@@ -60,6 +60,11 @@ const getCategoryBySlug = async (req, res) => {
                     model: db.User,
                     as: 'author',
                     attributes: ['id', 'username', 'avatar', 'is_online', 'bio', 'followers', 'following']
+                },
+                {
+                    model: Category,
+                    as: 'category',
+                    attributes: ['id', 'name', 'slug', 'emoji', 'color']
                 }
             ]
         });
